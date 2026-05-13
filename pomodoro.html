@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+  /* ===== CSS 变量：三种模式的颜色主题 ===== */
+  :root {
+    --work: #e74c3c;           /* 工作 → 红色，提醒专注 */
+    --short-break: #2ecc71;    /* 短休息 → 绿色，放松 */
+    --long-break: #3498db;     /* 长休息 → 蓝色，深度休息 */
+    --bg: #1a1a2e;             /* 页面背景：深蓝黑 */
+    --surface: #16213e;        /* 卡片/面板背景 */
+    --text: #eee;              /* 主文字颜色 */
+    --text-secondary: #999;    /* 次要文字颜色 */
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    user-select: none;           /* 防止双击选中文字 */
+    -webkit-user-select: none;
+    transition: background 0.5s;
+  }
+
+  .container {
+    text-align: center;
+    padding: 40px 32px;
+    max-width: 420px;
+    width: 100%;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+    letter-spacing: 0.5px;
+  }
+  .subtitle {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin-bottom: 30px;
+  }
+
+  /* ===== 圆形进度环容器 ===== */
+  .timer-wrapper {
+    position: relative;          /* 相对定位，让内部时间文字可以绝对定位居中 */
+    width: 280px;
+    height: 280px;
+    margin: 0 auto 24px;
+  }
+
+  /* SVG 旋转 -90 度，让进度从 12 点钟方向开始 */
+  .timer-ring {
+    transform: rotate(-90deg);
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 底层灰色轨道环 */
+  .ring-bg {
+    fill: none;
+    stroke: rgba(255,255,255,0.08);
+    stroke-width: 8;
+  }
+
+  /* 上层彩色进度环，颜色和偏移由 JS 动态控制 */
+  .ring-progress {
+    fill: none;
+    stroke: var(--work);
+    stroke-width: 8;
+    stroke-linecap: round;                    /* 圆头端点 */
+    transition: stroke 0.4s, stroke-dashoffset 0.3s linear;
+  }
+
+  /* 时间文字层，绝对定位覆盖在 SVG 上方 */
+  .time-display {
+    position: absolute;
+    inset: 0;                                /* 四边为 0，撑满父容器 */
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+  .time-text {
+    font-size: 4.2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;      /* 等宽数字，防止跳动 */
+    letter-spacing: 2px;
+    line-height: 1;
+  }
+  .mode-label {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    margin-top: 8px;
+    letter-spacing: 1px;
+  }
+
+  /* ===== 按钮样式 ===== */
+  .controls {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+
+  button {
+    border: none;
+    cursor: pointer;
+    font-size: 1rem;
+    font-weight: 600;
+    border-radius: 50px;
+    transition: all 0.2s;
+    font-family: inherit;
+    outline: none;
+  }
+  button:active { transform: scale(0.95); }  /* 点击时微缩反馈 */
+
+  .btn-main {
+    background: rgba(255,255,255,0.1);
+    color: var(--text);
+    padding: 14px 40px;
+    font-size: 1.05rem;
+    min-width: 130px;
+    letter-spacing: 1px;
+  }
+  .btn-main:hover { background: rgba(255,255,255,0.18); }
+
+  .btn-icon {
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    font-size: 1.2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .btn-icon:hover { background: rgba(255,255,255,0.14); }
+
+  /* ===== 番茄计数圆点 ===== */
+  .sessions {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .session-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.15);       /* 未完成：灰色 */
+    transition: all 0.3s;
+  }
+  .session-dot.done {
+    background: var(--work);                  /* 已完成：红色实心 */
+  }
+  .session-dot.active {
+    background: var(--work);                  /* 进行中：红色 + 发光 + 放大 */
+    box-shadow: 0 0 8px var(--work);
+    transform: scale(1.2);
+  }
+  .session-count {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin-left: 6px;
+  }
+
+  /* ===== 设置面板：全屏半透明遮罩 + 居中卡片 ===== */
+  .settings-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 10;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;                    /* 关闭时不可交互 */
+    transition: opacity 0.25s;
+  }
+  .settings-overlay.open {
+    opacity: 1;
+    pointer-events: auto;                    /* 打开时可交互 */
+  }
+
+  .settings-panel {
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 28px 24px 20px;
+    width: 320px;
+    max-width: 90vw;
+  }
+  .settings-panel h3 {
+    margin-bottom: 20px;
+    font-size: 1.1rem;
+    letter-spacing: 0.5px;
+  }
+  .setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    font-size: 0.95rem;
+  }
+  .setting-row label { color: var(--text-secondary); }
+  .setting-row input {
+    width: 70px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    font-size: 0.95rem;
+    text-align: center;
+    font-family: inherit;
+    outline: none;
+  }
+  .setting-row input:focus {
+    border-color: var(--work);               /* 聚焦时边框变红 */
+  }
+  .btn-close {
+    margin-top: 8px;
+    width: 100%;
+    background: rgba(255,255,255,0.1);
+    color: var(--text);
+    padding: 10px;
+    border-radius: 10px;
+  }
+  .btn-close:hover { background: rgba(255,255,255,0.18); }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>番茄钟</h1>
+  <p class="subtitle">专注工作，高效休息</p>
+
+  <!--
+    圆形进度环：由两层 SVG circle 组成
+    - ring-bg：底层灰色轨道
+    - ring-progress：上层彩色进度，通过 stroke-dashoffset 控制可见长度
+    圆的半径 r=126，周长 C = 2*π*126 ≈ 791.68，这个值在 JS 中用来计算偏移量
+  -->
+  <div class="timer-wrapper">
+    <svg class="timer-ring" viewBox="0 0 280 280">
+      <circle class="ring-bg" cx="140" cy="140" r="126"/>
+      <circle class="ring-progress" id="ring" cx="140" cy="140" r="126"
+              stroke-dasharray="791.68" stroke-dashoffset="0"/>
+    </svg>
+    <div class="time-display">
+      <span class="time-text" id="timeDisplay">25:00</span>
+      <span class="mode-label" id="modeLabel">工作中</span>
+    </div>
+  </div>
+
+  <!-- 控制按钮：重置 / 开始暂停 / 设置 -->
+  <div class="controls">
+    <button class="btn-icon" id="btnReset" title="重置">↺</button>
+    <button class="btn-main" id="btnStart">开 始</button>
+    <button class="btn-icon" id="btnSettings" title="设置">⚙</button>
+  </div>
+
+  <!-- 每轮 4 个番茄的进度指示器 + 历史总计 -->
+  <div class="sessions">
+    <span class="session-dot" id="dot0"></span>
+    <span class="session-dot" id="dot1"></span>
+    <span class="session-dot" id="dot2"></span>
+    <span class="session-dot" id="dot3"></span>
+    <span class="session-count" id="totalCount">总计: 0</span>
+  </div>
+</div>
+
+<!-- 设置面板：默认隐藏，点击齿轮按钮时弹出 -->
+<div class="settings-overlay" id="settingsOverlay">
+  <div class="settings-panel">
+    <h3>设置</h3>
+    <div class="setting-row">
+      <label>工作时长（分钟）</label>
+      <input type="number" id="workDuration" min="1" max="120" value="25">
+    </div>
+    <div class="setting-row">
+      <label>短休息（分钟）</label>
+      <input type="number" id="shortBreakDuration" min="1" max="30" value="5">
+    </div>
+    <div class="setting-row">
+      <label>长休息（分钟）</label>
+      <input type="number" id="longBreakDuration" min="1" max="60" value="15">
+    </div>
+    <button class="btn-close" id="btnCloseSettings">保存并关闭</button>
+  </div>
+</div>
+
+<script>
+/*
+ * 整体架构说明：
+ *
+ * 这是一个状态机驱动的番茄钟，核心是一个每 1 秒执行一次的定时循环。
+ * 状态流转：
+ *   工作(25分) → 短休息(5分) → 工作 → 短休息 → 工作 → 短休息 → 工作 → 长休息(15分) → 回到工作
+ *   每 4 个工作番茄触发一次长休息，否则短休息。
+ *   每次阶段结束时自动进入下一阶段，无需手动操作。
+ *
+ * 数据分为三类：
+ *   state  — 运行时状态（当前模式、剩余秒数、是否运行中、番茄计数）
+ *   settings — 用户配置（三类时长，单位分钟），通过 localStorage 持久化
+ *   DOM refs — 缓存的 DOM 元素引用，避免重复查询
+ *
+ * 关键机制：
+ *   进度环 = stroke-dasharray 固定为圆周长，stroke-dashoffset 从 0→周长 对应弧长从满→空
+ *   提示音 = Web Audio API 创建三个正弦波振荡器，依次发出 C5-E5-G5 大三和弦
+ *   通知   = Notification API，首次点击「开始」时请求权限
+ *   持久化 = localStorage 存储设置和历史番茄总数
+ */
+
+// ── 常量定义 ────────────────────────────────────────────
+// 三种运行模式：工作 / 短休息 / 长休息
+const MODE = { WORK: 'work', SHORT_BREAK: 'shortBreak', LONG_BREAK: 'longBreak' };
+
+// ── 运行时状态 ──────────────────────────────────────────
+// 所有可变状态集中在一个对象中，便于管理和重置
+const state = {
+  mode: MODE.WORK,             // 当前模式
+  timeLeft: 25 * 60,           // 剩余秒数
+  totalSeconds: 25 * 60,       // 当前阶段的总秒数（用于计算进度比例）
+  running: false,              // 是否正在计时
+  sessionsComplete: 0,         // 本轮已完成的番茄数（0-3，满 4 触发长休息后归零）
+  totalPomodoros: 0,           // 历史累计完成的番茄总数
+};
+
+let timerId = null;            // setInterval 返回的定时器 ID，用于清除定时器
+
+// ── 用户设置（单位：分钟）────────────────────────────────
+let settings = {
+  work: 25,                    // 工作时长
+  shortBreak: 5,               // 短休息时长
+  longBreak: 15,               // 长休息时长
+};
+
+// ── DOM 元素缓存 ────────────────────────────────────────
+// 一次性获取所有需要操作的 DOM 元素，避免反复查询
+const $time = document.getElementById('timeDisplay');
+const $mode = document.getElementById('modeLabel');
+const $ring = document.getElementById('ring');
+const $btnStart = document.getElementById('btnStart');
+const $btnReset = document.getElementById('btnReset');
+const $btnSettings = document.getElementById('btnSettings');
+const $overlay = document.getElementById('settingsOverlay');
+const $btnClose = document.getElementById('btnCloseSettings');
+const $workInp = document.getElementById('workDuration');
+const $shortInp = document.getElementById('shortBreakDuration');
+const $longInp = document.getElementById('longBreakDuration');
+const $totalCount = document.getElementById('totalCount');
+const dots = [                          // 4 个番茄进度圆点
+  document.getElementById('dot0'),
+  document.getElementById('dot1'),
+  document.getElementById('dot2'),
+  document.getElementById('dot3'),
+];
+
+// SVG 圆的周长：2 * π * 126 ≈ 791.68
+// 用于计算 stroke-dashoffset，控制进度环的可见弧长
+const CIRCUMFERENCE = 2 * Math.PI * 126;
+
+// ── 数据持久化（localStorage）────────────────────────────
+
+/* 从 localStorage 读取设置和历史番茄总数 */
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem('pomodoro-settings');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      settings.work = parsed.work || 25;
+      settings.shortBreak = parsed.shortBreak || 5;
+      settings.longBreak = parsed.longBreak || 15;
+    }
+    const total = localStorage.getItem('pomodoro-total');
+    if (total) state.totalPomodoros = parseInt(total, 10) || 0;
+  } catch { /* localStorage 不可用时静默忽略 */ }
+}
+
+/* 将设置和历史番茄总数写入 localStorage */
+function saveSettings() {
+  localStorage.setItem('pomodoro-settings', JSON.stringify(settings));
+  localStorage.setItem('pomodoro-total', String(state.totalPomodoros));
+}
+
+// ── 提示音（Web Audio API）──────────────────────────────
+
+/*
+ * 播放完成提示音 —— 用三个正弦波振荡器合成 C-E-G 大三和弦
+ * 不需要任何外部音频文件
+ */
+function playChime() {
+  // 创建音频上下文（兼容旧版浏览器）
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+
+  /*
+   * 辅助函数：在指定时间播放一个频率、持续一段时间的纯音
+   * @param {number} freq     - 频率（Hz）
+   * @param {number} start    - 开始时间（相对于 ctx.currentTime 的偏移，秒）
+   * @param {number} duration - 持续时间（秒）
+   * @param {number} vol      - 音量（0-1）
+   */
+  function tone(freq, start, duration, vol = 0.18) {
+    const osc = ctx.createOscillator();       // 振荡器：产生声波
+    const gain = ctx.createGain();            // 增益节点：控制音量
+    osc.type = 'sine';                        // 正弦波，声音柔和
+    osc.frequency.value = freq;               // 设置频率
+    gain.gain.setValueAtTime(vol, start);                                   // 起始音量
+    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);        // 音量指数衰减至静音，避免爆音
+    osc.connect(gain);                        // 振荡器 → 增益
+    gain.connect(ctx.destination);            // 增益 → 扬声器
+    osc.start(start);
+    osc.stop(start + duration);
+  }
+
+  const now = ctx.currentTime;
+  tone(523.25, now,         0.15);  // C5  — 第一个音
+  tone(659.25, now + 0.12,  0.15);  // E5  — 0.12 秒后第二个音，形成琶音
+  tone(783.99, now + 0.24,  0.30);  // G5  — 0.24 秒后第三个音，稍长收尾
+}
+
+// ── 桌面通知 ────────────────────────────────────────────
+
+/* 发送桌面通知（仅在用户已授权时） */
+function notify(title, body) {
+  if (Notification.permission === 'granted') {
+    new Notification(title, {
+      body,
+      // 用 data URI 内联番茄 emoji 作为通知图标
+      icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🍅</text></svg>'
+    });
+  }
+}
+
+/* 如果用户尚未决定是否允许通知，弹出浏览器权限请求 */
+function requestNotification() {
+  if (Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+}
+
+// ── 界面更新 ────────────────────────────────────────────
+
+/* 将秒数格式化为 MM:SS 显示 */
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/*
+ * 核心渲染函数 —— 每次秒数变化时调用，同步更新所有 UI：
+ * 1. 时间文字
+ * 2. 进度环偏移量
+ * 3. 模式标签（工作中/短休息/长休息）
+ * 4. 进度环颜色
+ * 5. 番茄计数圆点
+ * 6. 历史番茄总数
+ */
+function updateDisplay() {
+  // 1. 更新时间文字
+  $time.textContent = formatTime(state.timeLeft);
+
+  /*
+   * 2. 更新进度环
+   * fraction = 已过时间占比（0=刚开始, 1=已结束）
+   * stroke-dashoffset = CIRCUMFERENCE * (1 - fraction)
+   *   刚开始: offset = 0              → 圆环完整显示
+   *   结束时: offset = CIRCUMFERENCE  → 圆环完全消失
+   * 所以圆环会随着时间推移而缩短（顺时针消失）
+   */
+  const fraction = state.timeLeft / state.totalSeconds;
+  $ring.style.strokeDashoffset = CIRCUMFERENCE * (1 - fraction);
+
+  // 3. 更新模式标签
+  const labels = {
+    [MODE.WORK]: '工作中',
+    [MODE.SHORT_BREAK]: '短休息',
+    [MODE.LONG_BREAK]: '长休息',
+  };
+  $mode.textContent = labels[state.mode] || '';
+
+  // 4. 根据模式切换进度环颜色（对应 CSS 变量）
+  const colors = {
+    [MODE.WORK]: 'var(--work)',
+    [MODE.SHORT_BREAK]: 'var(--short-break)',
+    [MODE.LONG_BREAK]: 'var(--long-break)',
+  };
+  $ring.style.stroke = colors[state.mode] || colors[MODE.WORK];
+
+  // 5. 更新番茄计数圆点（4 个一组，每个代表一轮中的一个番茄）
+  dots.forEach((dot, i) => {
+    dot.classList.remove('done', 'active');
+    if (i < state.sessionsComplete) dot.classList.add('done');                  // 已完成：红色实心
+    if (i === state.sessionsComplete && state.mode === MODE.WORK) dot.classList.add('active');  // 进行中：红色发光
+  });
+
+  // 6. 更新历史总计
+  $totalCount.textContent = `总计: ${state.totalPomodoros}`;
+}
+
+/* 根据运行状态切换按钮文字（开始 ↔ 暂停） */
+function updateButton() {
+  $btnStart.textContent = state.running ? '暂 停' : '开 始';
+}
+
+// ── 定时器控制逻辑（状态机核心）──────────────────────────
+
+/*
+ * 启动定时器
+ * 每 1000ms 执行一次：秒数 -1 → 更新界面 → 检查是否归零
+ * 归零时清除定时器并调用 onSessionEnd() 进入下一阶段
+ */
+function startTimer() {
+  if (state.running) return;         // 已在运行中，不重复启动
+  state.running = true;
+  updateButton();
+  requestNotification();             // 首次启动时请求通知权限
+
+  timerId = setInterval(() => {
+    state.timeLeft--;
+    updateDisplay();
+
+    // 倒计时归零 → 当前阶段结束
+    if (state.timeLeft <= 0) {
+      clearInterval(timerId);
+      state.running = false;
+      timerId = null;
+      onSessionEnd();                // 进入阶段切换逻辑
+    }
+  }, 1000);
+}
+
+/* 暂停定时器 */
+function pauseTimer() {
+  state.running = false;
+  if (timerId) { clearInterval(timerId); timerId = null; }
+  updateButton();
+}
+
+/*
+ * 重置定时器
+ * 无论当前什么状态，强制回到工作模式初始状态
+ */
+function resetTimer() {
+  state.running = false;
+  if (timerId) { clearInterval(timerId); timerId = null; }
+  state.timeLeft = settings.work * 60;       // 恢复为设置的工作时长
+  state.totalSeconds = settings.work * 60;
+  state.mode = MODE.WORK;                     // 强制回到工作模式
+  updateDisplay();
+  updateButton();
+}
+
+/*
+ * 阶段结束处理 —— 这是整个状态机的中枢
+ *
+ * 流程图：
+ *   工作结束 ─→ sessionsComplete++
+ *              ├─ 满 4 个？─→ 重置计数器 → 进入长休息
+ *              └─ 不满 4 个？─────────→ 进入短休息
+ *   休息结束 ─→ 进入工作
+ *
+ * 每次阶段切换后自动调用 startTimer()，无需手动点击
+ */
+function onSessionEnd() {
+  playChime();                               // 播放提示音
+
+  if (state.mode === MODE.WORK) {
+    // === 工作阶段结束 ===
+    state.sessionsComplete++;                // 本轮番茄 +1
+    state.totalPomodoros++;                  // 历史总计 +1
+    saveSettings();                          // 持久化历史数据
+
+    if (state.sessionsComplete >= 4) {
+      // 满 4 个番茄 → 长休息（15 分钟）
+      state.sessionsComplete = 0;            // 重置本轮计数器
+      state.mode = MODE.LONG_BREAK;
+      state.timeLeft = settings.longBreak * 60;
+      state.totalSeconds = settings.longBreak * 60;
+      notify('番茄完成！', '休息一下吧，进入长休息 ☕');
+    } else {
+      // 不足 4 个 → 短休息（5 分钟）
+      state.mode = MODE.SHORT_BREAK;
+      state.timeLeft = settings.shortBreak * 60;
+      state.totalSeconds = settings.shortBreak * 60;
+      notify('番茄完成！', '休息一下，起来走走 🏃');
+    }
+  } else {
+    // === 休息阶段结束 → 开始新的工作番茄 ===
+    state.mode = MODE.WORK;
+    state.timeLeft = settings.work * 60;
+    state.totalSeconds = settings.work * 60;
+    notify('休息结束', '开始新的番茄吧！💪');
+  }
+
+  updateDisplay();
+  updateButton();
+
+  // 自动启动下一阶段（不等待用户点击）
+  startTimer();
+}
+
+// ── 设置面板 ────────────────────────────────────────────
+
+/* 打开设置面板：先回填当前值到输入框，再显示 */
+function openSettings() {
+  $workInp.value = settings.work;
+  $shortInp.value = settings.shortBreak;
+  $longInp.value = settings.longBreak;
+  $overlay.classList.add('open');
+}
+
+/* 关闭设置面板：读取输入框 → 校验范围 → 保存 → 刷新界面 */
+function closeSettings() {
+  // 读取并钳制输入值到合法范围
+  const w = Math.max(1,  Math.min(120, parseInt($workInp.value, 10) || 25));
+  const s = Math.max(1,  Math.min(30,  parseInt($shortInp.value, 10) || 5));
+  const l = Math.max(1,  Math.min(60,  parseInt($longInp.value, 10) || 15));
+
+  settings.work = w;
+  settings.shortBreak = s;
+  settings.longBreak = l;
+  saveSettings();
+
+  // 仅当未运行时立即应用新设置（运行时不影响当前倒计时）
+  if (!state.running) {
+    state.timeLeft = settings.work * 60;
+    state.totalSeconds = settings.work * 60;
+    state.mode = MODE.WORK;
+  }
+  updateDisplay();
+
+  $overlay.classList.remove('open');
+}
+
+// ── 事件绑定 ────────────────────────────────────────────
+
+// 开始/暂停按钮 —— 根据当前状态切换行为
+$btnStart.addEventListener('click', () => {
+  if (state.running) pauseTimer();
+  else startTimer();
+});
+
+// 重置按钮
+$btnReset.addEventListener('click', resetTimer);
+
+// 设置按钮
+$btnSettings.addEventListener('click', openSettings);
+$btnClose.addEventListener('click', closeSettings);
+
+// 点击遮罩空白区域关闭设置面板
+$overlay.addEventListener('click', (e) => {
+  if (e.target === $overlay) closeSettings();  // 仅当点击的是遮罩本身（而非面板内部）时关闭
+});
+
+// === 键盘快捷键 ===
+document.addEventListener('keydown', (e) => {
+  // 当焦点在输入框内时忽略快捷键，避免干扰打字
+  if (e.target.tagName === 'INPUT') return;
+
+  switch (e.code) {
+    case 'Space':                              // 空格：开始/暂停
+      e.preventDefault();                      // 阻止页面滚动
+      state.running ? pauseTimer() : startTimer();
+      break;
+    case 'KeyR':                               // R：重置
+      resetTimer();
+      break;
+    case 'KeyS':                               // S：打开设置
+      openSettings();
+      break;
+    case 'Escape':                             // Esc：关闭设置
+      closeSettings();
+      break;
+  }
+});
+
+// ── 初始化 ──────────────────────────────────────────────
+loadSettings();                                // 从 localStorage 恢复设置和历史数据
+state.timeLeft = settings.work * 60;           // 初始倒计时 = 工作时长
+state.totalSeconds = settings.work * 60;
+updateDisplay();                               // 渲染初始界面
+updateButton();
+</script>
+</body>
+</html>
